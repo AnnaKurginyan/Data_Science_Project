@@ -11,11 +11,13 @@ import seaborn as sns
 from sklearn.preprocessing import StandardScaler, MinMaxScaler
 
 # ============================ НАСТРОЙКИ ============================
-CSV_PATH = "churn_dataset.csv"
+# Папка, рядом с которой лежит скрипт (в Jupyter/Colab - текущая рабочая папка)
+BASE_DIR = os.path.dirname(os.path.abspath(__file__)) if "__file__" in globals() else os.getcwd()
+CSV_PATH = os.path.join(BASE_DIR, "churn_dataset.csv")
 MISSING_STRATEGY = "drop"   # "drop" - удалить строки с пропусками, "zero" - заполнить нулями
 SCALER = "standard"         # "standard" (среднее 0, std 1) или "minmax" (от 0 до 1)
-PLOTS_DIR = "eda_plots"     # сюда сохранятся графики
-OUT_PATH = "churn_clean.csv"
+PLOTS_DIR = os.path.join(BASE_DIR, "eda_plots")     # сюда сохранятся графики
+OUT_PATH = os.path.join(BASE_DIR, "churn_clean.csv")
 # ===================================================================
 
 os.makedirs(PLOTS_DIR, exist_ok=True)
@@ -182,7 +184,9 @@ df[scale_cols] = scaler.fit_transform(df[scale_cols])
 # 6. СОХРАНЕНИЕ
 # ------------------------------------------------------------------
 df.to_csv(OUT_PATH, index=False)
-print(f"\nГотово! Итоговая таблица: {df.shape}, сохранена в {OUT_PATH}")
+print(f"\nГотово! Итоговая таблица: {df.shape}")
+print("Таблица сохранена:", OUT_PATH)
+print("Графики сохранены в:", PLOTS_DIR)
 print("Все колонки числовые:", all(np.issubdtype(t, np.number) for t in df.dtypes))
 print(df.head())
 
