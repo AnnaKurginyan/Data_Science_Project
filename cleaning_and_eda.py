@@ -8,6 +8,7 @@ import numpy as np
 import pandas as pd
 import matplotlib.pyplot as plt
 import seaborn as sns
+import joblib
 from sklearn.preprocessing import StandardScaler, MinMaxScaler
 
 # ============================ НАСТРОЙКИ ============================
@@ -16,8 +17,11 @@ BASE_DIR = os.path.dirname(os.path.abspath(__file__)) if "__file__" in globals()
 CSV_PATH = os.path.join(BASE_DIR, "churn_dataset.csv")
 MISSING_STRATEGY = "drop"   # "drop" - удалить строки с пропусками, "zero" - заполнить нулями
 SCALER = "standard"         # "standard" (среднее 0, std 1) или "minmax" (от 0 до 1)
+SHOW_PLOTS = False          # False - только сохранять графики в файлы; True - ещё и открывать окна
+                            # (при True каждое окно нужно закрыть, чтобы скрипт пошёл дальше)
 PLOTS_DIR = os.path.join(BASE_DIR, "eda_plots")     # сюда сохранятся графики
 OUT_PATH = os.path.join(BASE_DIR, "churn_clean.csv")
+PREP_PATH = os.path.join(BASE_DIR, "preprocessing.joblib")   # параметры обработки (нужны для предсказаний)
 # ===================================================================
 
 os.makedirs(PLOTS_DIR, exist_ok=True)
@@ -27,7 +31,8 @@ sns.set_theme(style="whitegrid")
 def save_show(name):
     plt.tight_layout()
     plt.savefig(f"{PLOTS_DIR}/{name}.png", dpi=120)
-    plt.show()
+    if SHOW_PLOTS:
+        plt.show()
     plt.close()
 
 
@@ -62,10 +67,14 @@ df = df.drop(columns=["customer_id"])           # идентификатор м�
 df["gender"] = df["gender"].str.strip().str.capitalize()
 
 # 2.2 Выбросы: обрезаем по правилу IQR (значения за границами заменяются на границу)
+CLIP_BOUNDS = {}   # запоминаем границы, чтобы применять их к новым клиентам
+
 def clip_iqr(s, k=1.5):
     q1, q3 = s.quantile([0.25, 0.75])
     iqr = q3 - q1
-    return s.clip(q1 - k * iqr, q3 + k * iqr)
+    low, high = q1 - k * iqr, q3 + k * iqr
+    CLIP_BOUNDS[s.name] = (float(low), float(high))
+    return s.clip(low, high)
 
 # Боксплоты до обработки выбросов
 num_cols = ["age", "tenure_months", "monthly_charges", "total_charges",
@@ -184,9 +193,12 @@ df[scale_cols] = scaler.fit_transform(df[scale_cols])
 # 6. СОХРАНЕНИЕ
 # ------------------------------------------------------------------
 df.to_csv(OUT_PATH, index=False)
+joblib.dump({"scaler": scaler, "scale_cols": scale_cols, "clip_bounds": CLIP_BOUNDS,
+             "binary_map": binary_map}, PREP_PATH)
 print(f"\nГотово! Итоговая таблица: {df.shape}")
 print("Таблица сохранена:", OUT_PATH)
 print("Графики сохранены в:", PLOTS_DIR)
+print("Параметры обработки сохранены:", PREP_PATH)
 print("Все колонки числовые:", all(np.issubdtype(t, np.number) for t in df.dtypes))
 print(df.head())
 
