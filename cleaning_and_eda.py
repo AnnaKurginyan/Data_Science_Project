@@ -30,7 +30,7 @@ def save_show(name):
 
 # downloading and first analysis
 df = pd.read_csv(CSV_PATH, keep_default_na=False, na_values=[""])
-print("Размер:", df.shape)
+print("Shape:", df.shape)
 print("\nData types:\n", df.dtypes)
 print("\nMissings in columns:\n", df.isna().sum()[df.isna().sum() > 0])
 print("\nDuplicates:", df.duplicated().sum())
