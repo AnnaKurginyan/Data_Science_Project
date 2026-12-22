@@ -1,11 +1,4 @@
 """
-Предсказание оттока для новых клиентов.
-
-Нужны файлы рядом со скриптом (создаются предыдущими скриптами):
-    churn_model.joblib     - из churn_model.py
-    preprocessing.joblib   - из cleaning_and_eda.py
-
-Использование:
     python predict_churn.py                    - предсказание для клиентов из списка NEW_CLIENTS ниже
     python predict_churn.py clients.csv        - предсказание для всех клиентов из CSV-файла
                                                  (колонки как в исходном датасете, без churn)
@@ -19,17 +12,16 @@ BASE_DIR = os.path.dirname(os.path.abspath(__file__)) if "__file__" in globals()
 MODEL_PATH = os.path.join(BASE_DIR, "churn_model.joblib")
 PREP_PATH = os.path.join(BASE_DIR, "preprocessing.joblib")
 
-# ====================== ОПИШИТЕ КЛИЕНТОВ ЗДЕСЬ ======================
 NEW_CLIENTS = [
-    {   # клиент с высоким риском ухода
-        "age": 27, "gender": "Male", "region": "Центр",
-        "contract_type": "Month-to-month", "tenure_months": 3,
-        "internet_service": "Fiber", "tech_support": "No",
+    {   
+        "age": 20, "gender": "Male", "region": "Центр",
+        "contract_type": "One year", "tenure_months": 12,
+        "internet_service": "Fiber", "tech_support": "Yes",
         "paperless_billing": "Yes", "payment_method": "Electronic check",
-        "monthly_charges": 85.0,          # total_charges можно не указывать - посчитается сам
-        "support_calls": 4, "late_payments": 2, "data_usage_gb": 150.0,
+        "monthly_charges": 85.0,          
+        "support_calls":0, "late_payments": 0, "data_usage_gb": 20.0,
     },
-    {   # лояльный клиент
+    {   
         "age": 52, "gender": "Female", "region": "Юг",
         "contract_type": "Two year", "tenure_months": 48,
         "internet_service": "DSL", "tech_support": "Yes",
@@ -38,7 +30,6 @@ NEW_CLIENTS = [
         "support_calls": 0, "late_payments": 0, "data_usage_gb": 90.0,
     },
 ]
-# ====================================================================
 
 ALLOWED = {
     "gender": ["Male", "Female"],
@@ -60,15 +51,14 @@ prep = joblib.load(PREP_PATH)
 
 
 def preprocess(raw: pd.DataFrame) -> pd.DataFrame:
-    """Приводит сырые данные клиентов к тому же виду, на котором обучалась модель."""
+
     df = raw.copy()
     df = df.drop(columns=[c for c in ["customer_id", "churn"] if c in df.columns])
 
     missing = [c for c in REQUIRED if c not in df.columns or df[c].isna().any()]
     if missing:
-        raise ValueError(f"Не заполнены обязательные поля: {missing}")
+        raise ValueError(f"Required fields are missing: {missing}")
 
-    # total_charges можно не указывать: оценим как ежемесячный платёж * стаж
     if "total_charges" not in df.columns or df["total_charges"].isna().any():
         df["total_charges"] = df["monthly_charges"] * df["tenure_months"]
 
@@ -76,31 +66,30 @@ def preprocess(raw: pd.DataFrame) -> pd.DataFrame:
     for col, allowed in ALLOWED.items():
         bad = df.loc[~df[col].isin(allowed), col].unique()
         if len(bad):
-            raise ValueError(f"Недопустимое значение в '{col}': {list(bad)}. Допустимо: {allowed}")
+            raise ValueError(f"Invalid value '{col}': {list(bad)}. Valid values: {allowed}")
 
-    # те же границы выбросов, что при обучении
     for col, (low, high) in prep["clip_bounds"].items():
         df[col] = df[col].clip(low, high)
 
-    # кодирование категорий
+    # coding
     for col in ["gender", "tech_support", "paperless_billing"]:
         df[col] = df[col].map(prep["binary_map"])
     df = pd.get_dummies(df, columns=ONE_HOT, dtype=int)
 
-    # колонки как при обучении (недостающие категории = 0, порядок тот же)
+    # making data have the same presentation as training dataset
     df = df.reindex(columns=model_columns, fill_value=0)
 
-    # масштабирование тем же скейлером
+    # mashtabirovanie
     df[prep["scale_cols"]] = prep["scaler"].transform(df[prep["scale_cols"]])
     return df
 
 
 def risk_label(p: float) -> str:
     if p >= 0.6:
-        return "ВЫСОКИЙ риск"
+        return "high risk"
     if p >= threshold:
-        return "средний риск"
-    return "низкий риск"
+        return "middle risk"
+    return "low risk"
 
 
 def predict(raw: pd.DataFrame) -> pd.DataFrame:
@@ -119,12 +108,12 @@ if __name__ == "__main__":
         out_path = os.path.splitext(sys.argv[1])[0] + "_predictions.csv"
         result.to_csv(out_path, index=False, encoding="utf-8-sig")
         print(result[["churn_probability", "prediction", "risk"]].head(20))
-        print(f"\nПредсказания для {len(result)} клиентов сохранены: {out_path}")
-        print(f"Предсказано уходов: {result['prediction'].sum()} ({result['prediction'].mean():.0%})")
+        print(f"\nPredictions for {len(result)} clients are saved: {out_path}")
+        print(f"Churns predicted: {result['prediction'].sum()} ({result['prediction'].mean():.0%})")
     else:
         result = predict(pd.DataFrame(NEW_CLIENTS))
-        print(f"Порог модели: {threshold:.2f} (вероятность ухода выше порога -> prediction = 1)\n")
+        print(f"Treshold: {threshold:.2f} (if churn probability higher -> prediction = 1)\n")
         for i, row in result.iterrows():
-            verdict = "УЙДЁТ" if row["prediction"] == 1 else "ОСТАНЕТСЯ"
-            print(f"Клиент {i + 1}: вероятность ухода {row['churn_probability']:.1%} -> "
+            verdict = "Will churn" if row["prediction"] == 1 else "Will stay"
+            print(f"Client {i + 1}: churn probability {row['churn_probability']:.1%} -> "
                   f"{verdict} ({row['risk']})")
