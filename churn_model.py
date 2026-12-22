@@ -1,19 +1,9 @@
-"""
-Предсказание оттока клиентов (churn): обучение, подбор параметров и оценка модели.
-
-Основная модель: градиентный бустинг (HistGradientBoostingClassifier)
-Базовая модель для сравнения: логистическая регрессия
-
-Запуск: python churn_model.py
-Файл churn_clean.csv (результат cleaning_and_eda.py) должен лежать рядом со скриптом.
-Нужны: pandas, numpy, matplotlib, seaborn, scikit-learn, joblib
-"""
 import os
 import itertools
 import numpy as np
 import pandas as pd
 import matplotlib.pyplot as plt
-import seaborn as sns 
+import seaborn as sns
 import joblib
 from sklearn.model_selection import train_test_split
 from sklearn.ensemble import HistGradientBoostingClassifier
@@ -25,15 +15,14 @@ from sklearn.metrics import (accuracy_score, precision_score, recall_score, f1_s
                              roc_auc_score, average_precision_score, confusion_matrix,
                              classification_report, roc_curve, precision_recall_curve)
 
-# ============================ НАСТРОЙКИ ============================
+
 BASE_DIR = os.path.dirname(os.path.abspath(__file__)) if "__file__" in globals() else os.getcwd()
 DATA_PATH = os.path.join(BASE_DIR, "churn_clean.csv")
 PLOTS_DIR = os.path.join(BASE_DIR, "model_plots")
 MODEL_PATH = os.path.join(BASE_DIR, "churn_model.joblib")
 TARGET = "churn"
 RANDOM_STATE = 42
-SHOW_PLOTS = False   # True - дополнительно открывать окна с графиками (их нужно закрывать)
-# ===================================================================
+SHOW_PLOTS = False
 
 os.makedirs(PLOTS_DIR, exist_ok=True)
 sns.set_theme(style="whitegrid")
@@ -48,7 +37,7 @@ def save_show(name):
 
 
 def best_threshold(y_true, proba):
-    """Порог вероятности, максимизирующий F1 (подбирается ТОЛЬКО на validation)."""
+    """Probability threshold that maximizes F1 (selected ONLY on validation)."""
     thresholds = np.linspace(0.1, 0.9, 81)
     scores = [f1_score(y_true, proba >= t) for t in thresholds]
     return thresholds[int(np.argmax(scores))]
@@ -67,34 +56,36 @@ def evaluate(y_true, proba, threshold=0.5):
 
 
 # ------------------------------------------------------------------
-# 1. ЗАГРУЗКА И РАЗДЕЛЕНИЕ НА TRAIN / VALIDATION / TEST (60 / 20 / 20)
+# 1. DATA LOADING AND SPLITTING INTO TRAIN / VALIDATION / TEST (60 / 20 / 20)
 # ------------------------------------------------------------------
 df = pd.read_csv(DATA_PATH)
 X = df.drop(columns=TARGET)
 y = df[TARGET]
-print("Данные:", X.shape, "| доля оттока:", round(y.mean(), 3))
+print("Dataset:", X.shape, "| churn rate:", round(y.mean(), 3))
 
-# Сначала отделяем test (20%), потом из оставшегося - validation (25% от 80% = 20% от всего).
-# stratify=y сохраняет долю оттока одинаковой во всех трёх выборках.
+# First, separate the test set (20%), then split the remaining data:
+# validation = 25% of 80% = 20% of the entire dataset.
+# stratify=y preserves the same churn rate across all three datasets.
 X_tmp, X_test, y_tmp, y_test = train_test_split(
     X, y, test_size=0.20, stratify=y, random_state=RANDOM_STATE)
 X_train, X_val, y_train, y_val = train_test_split(
     X_tmp, y_tmp, test_size=0.25, stratify=y_tmp, random_state=RANDOM_STATE)
 
 for name, part in [("train", y_train), ("validation", y_val), ("test", y_test)]:
-    print(f"{name:<11}: {len(part):>5} строк, доля оттока {part.mean():.3f}")
+    print(f"{name:<11}: {len(part):>5} rows, churn rate {part.mean():.3f}")
 
 # ------------------------------------------------------------------
-# 2. БАЗОВАЯ МОДЕЛЬ: ЛОГИСТИЧЕСКАЯ РЕГРЕССИЯ
+# 2. BASELINE MODEL: LOGISTIC REGRESSION
 # ------------------------------------------------------------------
-# Скейлер внутри pipeline обучается только на train, поэтому утечки данных нет.
+# The scaler inside the pipeline is fitted only on the training set,
+# preventing data leakage.
 baseline = make_pipeline(StandardScaler(), LogisticRegression(max_iter=1000))
 baseline.fit(X_train, y_train)
 base_val_proba = baseline.predict_proba(X_val)[:, 1]
-print("\n[Baseline] ROC-AUC на validation:", round(roc_auc_score(y_val, base_val_proba), 4))
+print("\n[Baseline] Validation ROC-AUC:", round(roc_auc_score(y_val, base_val_proba), 4))
 
 # ------------------------------------------------------------------
-# 3. ПОДБОР ГИПЕРПАРАМЕТРОВ БУСТИНГА ПО VALIDATION
+# 3. BOOSTING HYPERPARAMETER TUNING USING VALIDATION
 # ------------------------------------------------------------------
 grid = {
     "learning_rate": [0.03, 0.1],
@@ -111,28 +102,28 @@ for values in itertools.product(*grid.values()):
     results.append({**params, "val_roc_auc": auc})
 
 results = pd.DataFrame(results).sort_values("val_roc_auc", ascending=False)
-print("\nТоп-5 комбинаций параметров (по ROC-AUC на validation):")
+print("\nTop 5 hyperparameter combinations (by validation ROC-AUC):")
 print(results.head(5).to_string(index=False))
 
 best_params = results.iloc[0].drop("val_roc_auc").to_dict()
 best_params["max_depth"] = int(best_params["max_depth"])
 best_params["max_iter"] = int(best_params["max_iter"])
 best_params["min_samples_leaf"] = int(best_params["min_samples_leaf"])
-print("\nЛучшие параметры:", best_params)
+print("\nBest parameters:", best_params)
 
 model = HistGradientBoostingClassifier(random_state=RANDOM_STATE, **best_params)
 model.fit(X_train, y_train)
 
 # ------------------------------------------------------------------
-# 4. ПОДБОР ПОРОГА КЛАССИФИКАЦИИ (по validation)
+# 4. CLASSIFICATION THRESHOLD OPTIMIZATION (using validation)
 # ------------------------------------------------------------------
 val_proba = model.predict_proba(X_val)[:, 1]
 threshold = best_threshold(y_val, val_proba)
 base_threshold = best_threshold(y_val, base_val_proba)
-print(f"\nПорог для бустинга (макс. F1 на validation): {threshold:.2f}")
+print(f"\nBoosting threshold (maximum F1 on validation): {threshold:.2f}")
 
 # ------------------------------------------------------------------
-# 5. ОЦЕНКА: TRAIN vs VALIDATION vs TEST
+# 5. MODEL EVALUATION: TRAIN vs VALIDATION vs TEST
 # ------------------------------------------------------------------
 train_proba = model.predict_proba(X_train)[:, 1]
 test_proba = model.predict_proba(X_test)[:, 1]
@@ -143,102 +134,105 @@ summary = pd.DataFrame({
     "validation": evaluate(y_val, val_proba, threshold),
     "test": evaluate(y_test, test_proba, threshold),
 }).T.round(4)
-print("\n=== Бустинг: метрики по выборкам ===")
+print("\n=== Boosting: Metrics Across Datasets ===")
 print(summary)
-print("\n(Если train заметно лучше validation/test - модель переобучена.)")
+print("\n(If training performance is significantly better than validation/test performance, the model is overfitting.)")
 
-print("\n=== Сравнение моделей на TEST ===")
+print("\n=== Model Comparison on TEST ===")
 compare = pd.DataFrame({
-    "Логистическая регрессия": evaluate(y_test, base_test_proba, base_threshold),
-    "Градиентный бустинг": evaluate(y_test, test_proba, threshold),
+    "Logistic Regression": evaluate(y_test, base_test_proba, base_threshold),
+    "Gradient Boosting": evaluate(y_test, test_proba, threshold),
 }).T.round(4)
 print(compare)
 
 test_pred = (test_proba >= threshold).astype(int)
-print("\n=== Отчёт классификации (test, бустинг) ===")
-print(classification_report(y_test, test_pred, target_names=["остался (0)", "ушёл (1)"]))
+print("\n=== Classification Report (test, boosting) ===")
+print(classification_report(y_test, test_pred, target_names=["Stayed (0)", "Churned (1)"]))
 
 # ------------------------------------------------------------------
-# 6. ГРАФИКИ
+# 6. VISUALIZATIONS
 # ------------------------------------------------------------------
-# 6.1 Confusion matrix
+
+# 6.1 Confusion Matrix
 cm = confusion_matrix(y_test, test_pred)
 plt.figure(figsize=(5, 4))
 sns.heatmap(cm, annot=True, fmt="d", cmap="Blues", cbar=False,
-            xticklabels=["остался", "ушёл"], yticklabels=["остался", "ушёл"])
-plt.xlabel("Предсказание")
-plt.ylabel("Факт")
-plt.title(f"Confusion matrix (test), порог {threshold:.2f}")
+            xticklabels=["Stayed", "Churned"], yticklabels=["Stayed", "Churned"])
+plt.xlabel("Predicted")
+plt.ylabel("Actual")
+plt.title(f"Confusion Matrix (test), threshold {threshold:.2f}")
 save_show("01_confusion_matrix")
 
-# 6.2 ROC-кривая
+# 6.2 ROC Curve
 plt.figure(figsize=(6, 5))
-for label, p in [("Бустинг", test_proba), ("Логистическая регрессия", base_test_proba)]:
+for label, p in [("Gradient Boosting", test_proba), ("Logistic Regression", base_test_proba)]:
     fpr, tpr, _ = roc_curve(y_test, p)
     plt.plot(fpr, tpr, label=f"{label} (AUC={roc_auc_score(y_test, p):.3f})")
-plt.plot([0, 1], [0, 1], "k--", label="Случайное угадывание")
+plt.plot([0, 1], [0, 1], "k--", label="Random Guessing")
 plt.xlabel("False Positive Rate")
 plt.ylabel("True Positive Rate")
-plt.title("ROC-кривая (test)")
+plt.title("ROC Curve (test)")
 plt.legend()
 save_show("02_roc_curve")
 
-# 6.3 Precision-Recall кривая
+# 6.3 Precision-Recall Curve
 plt.figure(figsize=(6, 5))
-for label, p in [("Бустинг", test_proba), ("Логистическая регрессия", base_test_proba)]:
+for label, p in [("Gradient Boosting", test_proba), ("Logistic Regression", base_test_proba)]:
     prec, rec, _ = precision_recall_curve(y_test, p)
     plt.plot(rec, prec, label=f"{label} (AP={average_precision_score(y_test, p):.3f})")
-plt.axhline(y_test.mean(), color="k", linestyle="--", label="Доля оттока (случайно)")
+plt.axhline(y_test.mean(), color="k", linestyle="--", label="Churn Rate (Random Baseline)")
 plt.xlabel("Recall")
 plt.ylabel("Precision")
-plt.title("Precision-Recall кривая (test)")
+plt.title("Precision-Recall Curve (test)")
 plt.legend()
 save_show("03_precision_recall_curve")
 
-# 6.4 Распределение предсказанных вероятностей
+# 6.4 Distribution of Predicted Probabilities
 plt.figure(figsize=(7, 4))
-sns.histplot(x=test_proba, hue=y_test.map({0: "остался", 1: "ушёл"}), bins=30,
+sns.histplot(x=test_proba, hue=y_test.map({0: "Stayed", 1: "Churned"}), bins=30,
              stat="density", common_norm=False, element="step")
-plt.axvline(threshold, color="k", linestyle="--", label="порог")
-plt.xlabel("Предсказанная вероятность ухода")
-plt.title("Вероятности ухода по классам (test)")
+plt.axvline(threshold, color="k", linestyle="--", label="Threshold")
+plt.xlabel("Predicted Churn Probability")
+plt.title("Churn Probability Distribution by Class (test)")
 save_show("04_probability_distribution")
 
-# 6.5 Важность признаков (permutation importance на validation)
+# 6.5 Feature Importance (permutation importance on validation)
 imp = permutation_importance(model, X_val, y_val, scoring="roc_auc",
                              n_repeats=10, random_state=RANDOM_STATE, n_jobs=1)
 imp_df = (pd.DataFrame({"feature": X.columns, "importance": imp.importances_mean,
                         "std": imp.importances_std})
           .sort_values("importance", ascending=False))
-print("\nТоп-10 важных признаков (падение ROC-AUC при перемешивании):")
+print("\nTop 10 Most Important Features (ROC-AUC decrease after shuffling):")
 print(imp_df.head(10).round(4).to_string(index=False))
 
 top = imp_df.head(15).iloc[::-1]
 plt.figure(figsize=(7, 6))
 plt.barh(top["feature"], top["importance"], xerr=top["std"], color="steelblue")
-plt.xlabel("Падение ROC-AUC")
-plt.title("Важность признаков (permutation importance, validation)")
+plt.xlabel("Decrease in ROC-AUC")
+plt.title("Feature Importance (Permutation Importance, validation)")
 save_show("05_feature_importance")
 
-# 6.6 Lift: какую долю уходящих клиентов ловим, если обзвонить топ-N% по риску
+# 6.6 Lift: What proportion of churned customers can be identified
+# by contacting the top N% of customers with the highest predicted risk?
 order = np.argsort(-test_proba)
 y_sorted = y_test.values[order]
 share = np.arange(1, len(y_sorted) + 1) / len(y_sorted)
 captured = np.cumsum(y_sorted) / y_sorted.sum()
 plt.figure(figsize=(6, 5))
-plt.plot(share, captured, label="Модель")
-plt.plot([0, 1], [0, 1], "k--", label="Случайный выбор")
-plt.xlabel("Доля клиентов, отобранных по риску")
-plt.ylabel("Доля пойманных уходящих клиентов")
-plt.title("Кривая накопленного выигрыша (test)")
+plt.plot(share, captured, label="Model")
+plt.plot([0, 1], [0, 1], "k--", label="Random Selection")
+plt.xlabel("Proportion of Customers Selected by Risk")
+plt.ylabel("Proportion of Churned Customers Identified")
+plt.title("Cumulative Gains Curve (test)")
 plt.legend()
 save_show("06_cumulative_gain")
 top20 = captured[int(0.2 * len(captured)) - 1]
-print(f"\nЕсли взять 20% клиентов с самым высоким риском, поймаем {top20:.0%} всех уходящих.")
+print(f"\nBy selecting the 20% of customers with the highest churn risk, we identify {top20:.0%} of all churned customers.")
 
 # ------------------------------------------------------------------
-# 7. СОХРАНЕНИЕ МОДЕЛИ
+# 7. MODEL SAVING
 # ------------------------------------------------------------------
+
 joblib.dump({"model": model, "threshold": threshold, "columns": list(X.columns)}, MODEL_PATH)
-print("\nМодель сохранена:", MODEL_PATH)
-print("Графики сохранены в:", PLOTS_DIR)
+print("\nModel saved to:", MODEL_PATH)
+print("Plots saved to:", PLOTS_DIR)
