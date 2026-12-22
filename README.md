@@ -7,8 +7,6 @@ An end-to-end data science project: predicting which telecom customers are likel
 
 ## Problem
 
-Winning a new customer usually costs more than keeping an existing one. If a company can identify customers who are about to leave, it can contact them first (for example, with an offer for a longer contract).
-
 **Task:** binary classification. Predict `churn` (1 = the customer left, 0 = the customer stayed) and output the **probability of leaving**, so customers can be ranked by risk.
 
 ## Dataset
